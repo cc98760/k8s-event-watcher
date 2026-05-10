@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  k8s-event-watcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: k8s-event-watcher:latest
+    container_name: k8s-event-watcher
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+      - C:\Users\cc987\Desktop\代码\golang\wfcq-test.config:/app/kubeconfig:ro
+    ports:
+      - "8080:8080"
+    environment:
+      - TZ=Asia/Shanghai
+    command: ["--config", "config.yaml", "--kubeconfig", "/app/kubeconfig"]
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # Alertmanager (可选)
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: alertmanager
+    restart: unless-stopped
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager/config.yml:/etc/alertmanager/config.yml:ro
+      - alertmanager-data:/alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/config.yml'
+      - '--storage.path=/alertmanager'
+
+volumes:
+  alertmanager-data:

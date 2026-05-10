@@ -1,0 +1,168 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: k8s-event-watcher
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k8s-event-watcher-config
+  namespace: k8s-event-watcher
+data:
+  config.yaml: |
+    kubernetes:
+      kubeconfig: ""
+      namespace: ""
+      sync_interval: 30s
+
+    storage:
+      data_dir: "/app/data/events"
+      retention: "1w"
+      cleanup_interval: "1h"
+
+    alertmanager:
+      enabled: true
+      url: "http://alertmanager.monitoring:9093"
+      labels:
+        source: "k8s-event-watcher"
+        env: "production"
+
+    rules:
+      - name: "warning-events"
+        enabled: true
+        types: ["Warning"]
+        labels:
+          severity: "warning"
+      
+      - name: "critical-events"
+        enabled: true
+        types: ["Normal"]
+        message_patterns:
+          - "failed"
+          - "error"
+          - "killed"
+          - "evicted"
+        labels:
+          severity: "critical"
+
+    logging:
+      level: "info"
+      format: "json"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: k8s-event-watcher-data
+  namespace: k8s-event-watcher
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-event-watcher
+  namespace: k8s-event-watcher
+  labels:
+    app: k8s-event-watcher
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: k8s-event-watcher
+  template:
+    metadata:
+      labels:
+        app: k8s-event-watcher
+    spec:
+      serviceAccountName: k8s-event-watcher
+      containers:
+      - name: k8s-event-watcher
+        image: k8s-event-watcher:latest
+        imagePullPolicy: IfNotPresent
+        args:
+          - --config
+          - /app/config/config.yaml
+        ports:
+        - containerPort: 8080
+          name: http
+        volumeMounts:
+        - name: config
+          mountPath: /app/config
+          readOnly: true
+        - name: data
+          mountPath: /app/data
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+      volumes:
+      - name: config
+        configMap:
+          name: k8s-event-watcher-config
+      - name: data
+        persistentVolumeClaim:
+          claimName: k8s-event-watcher-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-event-watcher
+  namespace: k8s-event-watcher
+spec:
+  selector:
+    app: k8s-event-watcher
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-event-watcher
+  namespace: k8s-event-watcher
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8s-event-watcher
+rules:
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods", "services", "nodes"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-event-watcher
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8s-event-watcher
+subjects:
+- kind: ServiceAccount
+  name: k8s-event-watcher
+  namespace: k8s-event-watcher

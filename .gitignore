@@ -1,0 +1,44 @@
+# Binaries
+k8s-event-watcher.exe
+k8s-event-watcher
+*.exe
+
+# Go
+*.test
+coverage.txt
+
+# Dependency directories
+vendor/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local data (keep structure, ignore contents)
+data/
+data
+
+# Config overrides (local secrets/paths)
+config.local.yaml
+*.local.yaml
+
+# Logs
+*.log
+logs/
+logs
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+.dockerignore
+
+# Temp
+*.tmp
+*.bak
+*.orig

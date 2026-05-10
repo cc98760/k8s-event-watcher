@@ -1,0 +1,65 @@
+# K8s Event Watcher 配置文件
+
+# Kubernetes 配置
+kubernetes:
+  # kubeconfig 文件路径 (留空则使用 in-cluster 模式)
+  kubeconfig: ""
+  # 监听的命名空间 (留空监听所有命名空间)
+  namespace: ""
+  # 事件同步间隔
+  sync_interval: 30s
+
+# 存储配置
+storage:
+  # 数据存储目录
+  data_dir: "./data/events"
+  # 保留周期 (支持: h=小时, d=天, w=周)
+  retention: "1w"
+  # 清理检查间隔
+  cleanup_interval: "1h"
+
+# Alertmanager 配置
+alertmanager:
+  # 是否启用告警
+  enabled: false
+  # Alertmanager 地址
+  url: "http://localhost:9093"
+  # 告警标签
+  labels:
+    source: "k8s-event-watcher"
+    env: "production"
+  # 告警注解
+  annotations:
+    summary: "Kubernetes Event Alert"
+
+# 告警规则
+rules:
+  # Warning 级别事件告警
+  - name: "warning-events"
+    enabled: true
+    # 事件类型过滤
+    types: ["Warning"]
+    # 涉及的资源类型 (可选)
+    involved_object_kinds: []
+    # 关键字匹配 (可选)
+    message_patterns: []
+    # 告警标签
+    labels:
+      severity: "warning"
+  
+  # Normal 级别关键事件告警
+  - name: "critical-normal-events"
+    enabled: true
+    types: ["Normal"]
+    message_patterns:
+      - "failed"
+      - "error"
+      - "killed"
+      - "evicted"
+    labels:
+      severity: "critical"
+
+# 日志配置
+logging:
+  level: "info"
+  format: "json"

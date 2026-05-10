@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>K8s Event Watcher Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0f172a;--card:#1e293b;--border:#334155;--text:#e2e8f0;--text2:#94a3b8;--accent:#3b82f6;--warn:#f59e0b;--err:#ef4444;--ok:#22c55e}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);padding:20px;min-height:100vh}
+.header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.header h1{font-size:24px;font-weight:700;display:flex;align-items:center;gap:10px}
+.header h1 span{font-size:28px}
+.header .refresh{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--text2)}
+.header .refresh select,.header .refresh button{background:var(--card);border:1px solid var(--border);color:var(--text);padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer}
+.header .refresh button:hover{background:var(--accent);border-color:var(--accent)}
+
+/* 统计卡片 */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:24px}
+.stat-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;position:relative;overflow:hidden}
+.stat-card .label{font-size:13px;color:var(--text2);margin-bottom:6px}
+.stat-card .value{font-size:32px;font-weight:700}
+.stat-card .icon{position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:36px;opacity:.15}
+.stat-card.total .value{color:var(--accent)}
+.stat-card.warning .value{color:var(--warn)}
+.stat-card.normal .value{color:var(--ok)}
+.stat-card.critical .value{color:var(--err)}
+
+/* 图表区域 */
+.charts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:24px}
+.chart-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px}
+.chart-card h3{font-size:14px;color:var(--text2);margin-bottom:16px;font-weight:500}
+.chart-card canvas{max-height:260px}
+
+/* 事件表格 */
+.table-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:24px}
+.table-card .toolbar{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.table-card .toolbar h3{font-size:16px;font-weight:600;flex:1}
+.table-card .toolbar select,.table-card .toolbar input{background:#0f172a;border:1px solid var(--border);color:var(--text);padding:7px 12px;border-radius:6px;font-size:13px}
+.table-card .toolbar input{width:200px}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600}
+.badge.warning{background:rgba(245,158,11,.15);color:#f59e0b}
+.badge.normal{background:rgba(34,197,94,.15);color:#22c55e}
+table{width:100%;border-collapse:collapse;font-size:13px}
+thead th{text-align:left;padding:10px 12px;border-bottom:1px solid var(--border);color:var(--text2);font-weight:500;cursor:pointer;white-space:nowrap;user-select:none}
+thead th:hover{color:var(--text)}
+tbody td{padding:8px 12px;border-bottom:1px solid #1a2332;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+tbody tr:hover{background:rgba(59,130,246,.06)}
+.message-cell{max-width:400px;cursor:pointer}
+.message-cell:hover{color:var(--accent)}
+.pagination{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px;color:var(--text2)}
+.pagination button{background:var(--card);border:1px solid var(--border);color:var(--text);padding:6px 14px;border-radius:6px;cursor:pointer}
+.pagination button:hover{background:var(--accent);border-color:var(--accent)}
+.pagination button:disabled{opacity:.4;cursor:not-allowed}
+
+/* 弹窗 */
+.modal-overlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center}
+.modal-overlay.active{display:flex}
+.modal{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:24px;max-width:600px;width:90%;max-height:80vh;overflow-y:auto}
+.modal h3{margin-bottom:16px;font-size:16px}
+.modal pre{background:#0f172a;padding:16px;border-radius:8px;font-size:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+.modal .close{float:right;cursor:pointer;font-size:20px;color:var(--text2)}
+.modal .close:hover{color:var(--text)}
+
+/* 时间线图 */
+.timeline-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:24px}
+.timeline-card h3{font-size:14px;color:var(--text2);margin-bottom:16px;font-weight:500}
+.timeline-card canvas{max-height:200px}
+
+@media(max-width:1024px){.charts{grid-template-columns:1fr}}
+@media(max-width:768px){.stats{grid-template-columns:repeat(2,1fr)}.charts{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1><span>📡</span> K8s Event Watcher</h1>
+  <div class="refresh">
+    <label>命名空间:</label>
+    <select id="nsFilter"><option value="">全部</option></select>
+    <label>时间:</label>
+    <select id="sinceFilter">
+      <option value="">全部</option>
+      <option value="1h">最近1小时</option>
+      <option value="6h">最近6小时</option>
+      <option value="1d" selected>最近1天</option>
+      <option value="3d">最近3天</option>
+      <option value="1w">最近1周</option>
+    </select>
+    <button onclick="loadAll()">🔄 刷新</button>
+    <span id="lastUpdate"></span>
+  </div>
+</div>
+
+<!-- 统计卡片 -->
+<div class="stats">
+  <div class="stat-card total"><div class="label">事件总数</div><div class="value" id="statTotal">-</div><div class="icon">📊</div></div>
+  <div class="stat-card warning"><div class="label">Warning</div><div class="value" id="statWarning">-</div><div class="icon">⚠️</div></div>
+  <div class="stat-card normal"><div class="label">Normal</div><div class="value" id="statNormal">-</div><div class="icon">✅</div></div>
+  <div class="stat-card critical"><div class="label">命名空间</div><div class="value" id="statNS">-</div><div class="icon">📁</div></div>
+</div>
+
+<!-- 时间线 -->
+<div class="timeline-card">
+  <h3>📈 事件时间线</h3>
+  <canvas id="timelineChart"></canvas>
+</div>
+
+<!-- 图表 -->
+<div class="charts">
+  <div class="chart-card"><h3>🏷️ 按命名空间</h3><canvas id="nsChart"></canvas></div>
+  <div class="chart-card"><h3>⚡ 按事件类型</h3><canvas id="typeChart"></canvas></div>
+  <div class="chart-card"><h3>🔥 Top 原因</h3><canvas id="reasonChart"></canvas></div>
+</div>
+
+<!-- 事件表格 -->
+<div class="table-card">
+  <div class="toolbar">
+    <h3>📋 事件列表</h3>
+    <select id="typeFilter">
+      <option value="">全部类型</option>
+      <option value="Warning">Warning</option>
+      <option value="Normal">Normal</option>
+    </select>
+    <input type="text" id="searchInput" placeholder="搜索消息/原因/资源..." oninput="renderTable()">
+  </div>
+  <table>
+    <thead><tr>
+      <th onclick="sortBy('type')">类型 ↕</th>
+      <th onclick="sortBy('namespace')">命名空间 ↕</th>
+      <th onclick="sortBy('involvedObject.kind')">资源类型 ↕</th>
+      <th onclick="sortBy('involvedObject.name')">资源名称 ↕</th>
+      <th onclick="sortBy('reason')">原因 ↕</th>
+      <th onclick="sortBy('lastTimestamp')">时间 ↕</th>
+      <th onclick="sortBy('count')">次数 ↕</th>
+      <th>消息</th>
+    </tr></thead>
+    <tbody id="eventTable"></tbody>
+  </table>
+  <div class="pagination">
+    <span id="pageInfo"></span>
+    <div>
+      <button onclick="prevPage()" id="prevBtn">上一页</button>
+      <button onclick="nextPage()" id="nextBtn">下一页</button>
+    </div>
+  </div>
+</div>
+
+<!-- 事件详情弹窗 -->
+<div class="modal-overlay" id="detailModal">
+  <div class="modal">
+    <span class="close" onclick="closeModal()">&times;</span>
+    <h3>事件详情</h3>
+    <pre id="detailContent"></pre>
+  </div>
+</div>
+
+<script>
+let allEvents = [];
+let analysisData = {};
+let currentPage = 1;
+const pageSize = 20;
+let sortField = 'lastTimestamp';
+let sortAsc = false;
+
+let timelineChart, nsChart, typeChart, reasonChart;
+
+const COLORS = ['#3b82f6','#8b5cf6','#ec4899','#f59e0b','#22c55e','#06b6d4','#f97316','#6366f1','#14b8a6','#e11d48'];
+
+async function api(path) {
+  const r = await fetch(path);
+  return r.json();
+}
+
+async function loadAll() {
+  const ns = document.getElementById('nsFilter').value;
+  const since = document.getElementById('sinceFilter').value;
+  const typeF = document.getElementById('typeFilter').value;
+
+  const params = new URLSearchParams();
+  if (ns) params.set('namespace', ns);
+  if (since) params.set('since', since);
+  if (typeF) params.set('type', typeF);
+
+  const qs = params.toString();
+  const prefix = qs ? '?' + qs : '';
+
+  const [events, analysis] = await Promise.all([
+    api('/api/v1/events' + prefix),
+    api('/api/v1/analysis' + prefix)
+  ]);
+
+  allEvents = events.events || [];
+  analysisData = analysis;
+  currentPage = 1;
+
+  renderStats();
+  renderCharts();
+  renderTable();
+  loadNSOptions();
+
+  document.getElementById('lastUpdate').textContent = '更新于 ' + new Date().toLocaleTimeString();
+}
+
+function renderStats() {
+  document.getElementById('statTotal').textContent = analysisData.total || 0;
+  document.getElementById('statWarning').textContent = analysisData.by_type?.Warning || 0;
+  document.getElementById('statNormal').textContent = analysisData.by_type?.Normal || 0;
+  document.getElementById('statNS').textContent = Object.keys(analysisData.by_namespace || {}).length;
+}
+
+function renderCharts() {
+  // 时间线
+  const tl = analysisData.timeline || [];
+  const tlLabels = tl.map(x => x.key.slice(5)); // 去掉年份
+  const tlData = tl.map(x => x.value);
+  if (timelineChart) timelineChart.destroy();
+  timelineChart = new Chart(document.getElementById('timelineChart'), {
+    type: 'line',
+    data: { labels: tlLabels, datasets: [{ label: '事件数', data: tlData, borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,.1)', fill: true, tension: .3, pointRadius: 1 }]},
+    options: { responsive: true, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94a3b8', maxTicksLimit: 20, font:{size:10} }, grid:{color:'#1e293b'} }, y: { ticks:{color:'#94a3b8'}, grid:{color:'#1e293b'} } } }
+  });
+
+  // 按命名空间
+  const nsEntries = Object.entries(analysisData.by_namespace || {}).sort((a,b) => b[1]-a[1]);
+  if (nsChart) nsChart.destroy();
+  nsChart = new Chart(document.getElementById('nsChart'), {
+    type: 'doughnut',
+    data: { labels: nsEntries.map(e=>e[0]), datasets: [{ data: nsEntries.map(e=>e[1]), backgroundColor: COLORS }]},
+    options: { responsive: true, plugins: { legend: { position:'right', labels:{color:'#94a3b8',font:{size:11},padding:8} } } }
+  });
+
+  // 按类型
+  const typeEntries = Object.entries(analysisData.by_type || {});
+  const typeColors = typeEntries.map(e => e[0]==='Warning' ? '#f59e0b' : '#22c55e');
+  if (typeChart) typeChart.destroy();
+  typeChart = new Chart(document.getElementById('typeChart'), {
+    type: 'doughnut',
+    data: { labels: typeEntries.map(e=>e[0]), datasets: [{ data: typeEntries.map(e=>e[1]), backgroundColor: typeColors }]},
+    options: { responsive: true, plugins: { legend: { position:'right', labels:{color:'#94a3b8',font:{size:11}} } } }
+  });
+
+  // Top 原因
+  const reasons = analysisData.top_reasons || [];
+  if (reasonChart) reasonChart.destroy();
+  reasonChart = new Chart(document.getElementById('reasonChart'), {
+    type: 'bar',
+    data: { labels: reasons.map(r=>r.key), datasets: [{ label:'次数', data: reasons.map(r=>r.value), backgroundColor: '#8b5cf6' }]},
+    options: { indexAxis:'y', responsive:true, plugins:{ legend:{display:false} }, scales:{ x:{ticks:{color:'#94a3b8'},grid:{color:'#1e293b'}}, y:{ticks:{color:'#94a3b8',font:{size:11}},grid:{display:false}} } }
+  });
+}
+
+function renderTable() {
+  const typeF = document.getElementById('typeFilter').value;
+  const search = document.getElementById('searchInput').value.toLowerCase();
+
+  let filtered = allEvents;
+  if (typeF) filtered = filtered.filter(e => e.type === typeF);
+  if (search) filtered = filtered.filter(e =>
+    (e.message||'').toLowerCase().includes(search) ||
+    (e.reason||'').toLowerCase().includes(search) ||
+    (e.involvedObject?.name||'').toLowerCase().includes(search) ||
+    (e.namespace||'').toLowerCase().includes(search)
+  );
+
+  // 排序
+  filtered.sort((a, b) => {
+    let va = getFieldValue(a, sortField);
+    let vb = getFieldValue(b, sortField);
+    if (typeof va === 'string') va = va.toLowerCase();
+    if (typeof vb === 'string') vb = vb.toLowerCase();
+    if (va < vb) return sortAsc ? -1 : 1;
+    if (va > vb) return sortAsc ? 1 : -1;
+    return 0;
+  });
+
+  const total = filtered.length;
+  const totalPages = Math.ceil(total / pageSize) || 1;
+  if (currentPage > totalPages) currentPage = totalPages;
+  const start = (currentPage - 1) * pageSize;
+  const page = filtered.slice(start, start + pageSize);
+
+  const tbody = document.getElementById('eventTable');
+  tbody.innerHTML = page.map((e, i) => `
+    <tr>
+      <td><span class="badge ${e.type?.toLowerCase()}">${e.type || '-'}</span></td>
+      <td>${e.namespace || '-'}</td>
+      <td>${e.involvedObject?.kind || '-'}</td>
+      <td title="${e.involvedObject?.name || ''}">${e.involvedObject?.name || '-'}</td>
+      <td>${e.reason || '-'}</td>
+      <td>${fmtTime(e.lastTimestamp)}</td>
+      <td>${e.count || 1}</td>
+      <td class="message-cell" onclick='showDetail(${start + i})' title="${esc(e.message||'')}">${esc(e.message || '-')}</td>
+    </tr>
+  `).join('');
+
+  document.getElementById('pageInfo').textContent = `共 ${total} 条，第 ${currentPage}/${totalPages} 页`;
+  document.getElementById('prevBtn').disabled = currentPage <= 1;
+  document.getElementById('nextBtn').disabled = currentPage >= totalPages;
+}
+
+function getFieldValue(obj, path) {
+  return path.split('.').reduce((o, k) => o?.[k], obj) || '';
+}
+
+function sortBy(field) {
+  if (sortField === field) sortAsc = !sortAsc;
+  else { sortField = field; sortAsc = false; }
+  renderTable();
+}
+
+function prevPage() { if (currentPage > 1) { currentPage--; renderTable(); } }
+function nextPage() { currentPage++; renderTable(); }
+
+function fmtTime(t) {
+  if (!t) return '-';
+  const d = new Date(t);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function esc(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function showDetail(idx) {
+  const e = allEvents[idx];
+  if (!e) return;
+  document.getElementById('detailContent').textContent = JSON.stringify(e, null, 2);
+  document.getElementById('detailModal').classList.add('active');
+}
+
+function closeModal() {
+  document.getElementById('detailModal').classList.remove('active');
+}
+
+document.getElementById('detailModal').addEventListener('click', function(ev) {
+  if (ev.target === this) closeModal();
+});
+
+async function loadNSOptions() {
+  try {
+    const stats = await api('/api/v1/stats');
+    const sel = document.getElementById('nsFilter');
+    const cur = sel.value;
+    const nsList = Object.keys(stats.namespaces || {}).sort();
+    sel.innerHTML = '<option value="">全部</option>' + nsList.map(ns => `<option value="${ns}"${ns===cur?' selected':''}>${ns} (${stats.namespaces[ns]})</option>`).join('');
+  } catch(e) {}
+}
+
+// 事件筛选联动
+document.getElementById('nsFilter').addEventListener('change', loadAll);
+document.getElementById('sinceFilter').addEventListener('change', loadAll);
+document.getElementById('typeFilter').addEventListener('change', () => { currentPage = 1; renderTable(); });
+
+// 自动刷新
+setInterval(loadAll, 30000);
+
+// 初始加载
+loadAll();
+</script>
+</body>
+</html>
